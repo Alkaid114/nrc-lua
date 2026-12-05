@@ -1,0 +1,14 @@
+[package]
+name = "nrc-lua"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "《洛克王国：世界》Lua 字节码工具"
+
+[profile.release]
+lto = true
+strip = true
+
+[dependencies]
+getrandom = "0.4.3"
+xxhash-rust = { version = "0.8.21", features = ["xxh3"] }

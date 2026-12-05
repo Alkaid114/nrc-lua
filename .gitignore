@@ -1,0 +1,8 @@
+/target
+/result
+/result-*
+/dist
+/out
+
+.DS_Store
+*.local.*
