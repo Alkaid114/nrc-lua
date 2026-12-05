@@ -10,7 +10,6 @@ const MAGIC: [u8; 4] = [0x1B, 0x4D, 0x4C, 0x45];
 
 const FALLBACK_KEY: u64 = 0x9E37_79B9_7F4A_7C15;
 
-/// MLE 容器头部。
 #[derive(Clone, Copy, Debug)]
 struct Header {
     block_size: usize,
@@ -51,7 +50,6 @@ fn read_header(data: &[u8]) -> Result<Header> {
     })
 }
 
-/// 解封 MLE 容器。
 pub(crate) fn unwrap(data: &[u8], key: &[u8]) -> Result<Vec<u8>> {
     let header = read_header(data)?;
 
@@ -90,7 +88,6 @@ pub(crate) fn unwrap(data: &[u8], key: &[u8]) -> Result<Vec<u8>> {
     Ok(plain)
 }
 
-/// 封装 MLE 容器。
 pub(crate) fn wrap(
     plain: &[u8],
     key: &[u8],

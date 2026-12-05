@@ -5,7 +5,6 @@ use crate::bytecode::{
 };
 use crate::format_error;
 
-/// 解码游戏字节码主体。
 pub(crate) fn decode(body: &[u8]) -> Result<Chunk> {
     let mut reader = Reader::new(body, 0, true, false);
     let closure = reader.read_byte()?;
@@ -21,7 +20,6 @@ pub(crate) fn decode(body: &[u8]) -> Result<Chunk> {
     Ok(Chunk { closure, main })
 }
 
-/// 编码游戏字节码主体。
 pub(crate) fn encode(chunk: &Chunk) -> Vec<u8> {
     let mut writer = Writer::new(true, false);
     writer.write_byte(chunk.closure);

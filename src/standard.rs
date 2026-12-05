@@ -2,13 +2,8 @@ use crate::byte_buffer::Reader;
 use crate::bytecode::{Chunk, Constant, DebugInfo, Function, LocalVariable, Upvalue};
 use crate::{Error, Result, format_error};
 
-/// 标准 Lua 5.4 头部长度。
 pub(crate) const HEADER_SIZE: usize = 31;
 
-/// 解析标准 Lua 5.4 字节码。
-///
-/// 写出时统一采用 Lua 5.4.7 及以上的变长字符串长度格式；读取时同时兼容
-/// 旧式的单字节长度格式：单字节为 `0xFF` 时，后续跟随变长整数。
 pub(crate) fn parse(data: &[u8]) -> Result<Chunk> {
     let first_error = match parse_with(data, false) {
         Ok(chunk) => return Ok(chunk),

@@ -1,9 +1,6 @@
 use crate::bytecode::LString;
 use crate::{Error, Result, format_error};
 
-/// 顺序读取字节流。
-///
-/// 字符串可按游戏格式异或还原，长度字段可使用变长整数或旧式单字节编码。
 pub(crate) struct Reader<'a> {
     data: &'a [u8],
     position: usize,
@@ -69,7 +66,6 @@ impl<'a> Reader<'a> {
         Ok(u32::from_le_bytes(bytes))
     }
 
-    /// 读取变长整数。每字节低七位有效，最高位为一的字节是最后一个。
     pub fn read_varint(&mut self) -> Result<u64> {
         let mut value = 0u64;
         let start = self.position;
@@ -93,9 +89,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// 读取以变长整数表示的数量，并校验其可由 `usize` 表示。
-    ///
-    /// `minimum_element_size` 为每项占用的最少字节数，用于拒绝超出剩余数据的数量。
     pub fn read_count(&mut self, field: &str, minimum_element_size: usize) -> Result<usize> {
         let count = self.read_varint()?;
         let count_usize = usize::try_from(count)
@@ -146,9 +139,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// 顺序写入字节流。
-///
-/// 字符串可按游戏格式进行异或处理，长度字段可使用变长整数或旧式单字节编码。
 pub(crate) struct Writer {
     data: Vec<u8>,
     xor_strings: bool,
@@ -185,7 +175,6 @@ impl Writer {
         self.data.extend_from_slice(&value.to_le_bytes());
     }
 
-    /// 写入变长整数。每字节低七位有效，最高位为一的字节是最后一个。
     pub fn write_varint(&mut self, mut value: u64) {
         if value == 0 {
             self.write_byte(0x80);

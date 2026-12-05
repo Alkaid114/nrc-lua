@@ -13,16 +13,14 @@ use std::fmt;
 pub use bytecode::{Chunk, Constant, DebugInfo, Function, LString, LocalVariable, Upvalue};
 pub use mle::DEFAULT_BLOCK_SIZE;
 
-/// 当前对应的游戏版本号。
 pub const GAME_VERSION: &str = "";
 
-/// MLE 容器密钥，取自游戏的脚本解密实现。
+/// 取自游戏的脚本解密实现。
 pub const MLE_KEY: [u8; 32] = [
     0x3B, 0x28, 0x4C, 0x60, 0xBA, 0x38, 0x91, 0x46, 0x34, 0x2C, 0x51, 0xAC, 0x6B, 0x8D, 0xC6, 0xB1,
     0xDE, 0x36, 0xEE, 0xAF, 0xA7, 0x53, 0xA9, 0xFB, 0xAD, 0x0D, 0x06, 0x53, 0x40, 0x8A, 0xC3, 0xB2,
 ];
 
-/// 库错误。
 #[derive(Debug)]
 pub struct Error(String);
 
@@ -46,7 +44,6 @@ pub(crate) fn format_error(message: impl Into<String>) -> Error {
     Error::new(message)
 }
 
-/// MLE 封装参数。
 #[derive(Clone, Copy, Debug)]
 pub struct MleOptions {
     pub block_size: usize,
@@ -54,7 +51,6 @@ pub struct MleOptions {
     pub version: u8,
 }
 
-/// 输出容器描述。
 #[derive(Clone, Copy, Debug)]
 pub enum ContainerInfo {
     Mle {
@@ -82,7 +78,6 @@ impl ContainerInfo {
     }
 }
 
-/// 将标准 Lua 5.4 字节码编码为 MLE 容器。
 pub fn encode_mle(standard: &[u8], options: MleOptions) -> Result<(Vec<u8>, ContainerInfo)> {
     let (_, body) = parse_and_encode(standard)?;
     let wrapped = mle::wrap(
@@ -110,7 +105,6 @@ pub fn encode_mle(standard: &[u8], options: MleOptions) -> Result<(Vec<u8>, Cont
     ))
 }
 
-/// 将标准 Lua 5.4 字节码编码为裸游戏字节码主体。
 pub fn encode_body(standard: &[u8]) -> Result<Vec<u8>> {
     Ok(parse_and_encode(standard)?.1)
 }

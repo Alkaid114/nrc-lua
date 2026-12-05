@@ -1,329 +1,160 @@
-use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::path::PathBuf;
+use std::process::ExitCode;
 
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use nrc_lua::{ContainerInfo, DEFAULT_BLOCK_SIZE, Error, GAME_VERSION, MleOptions};
 
-const GENERAL_HELP: &str = r#"nrc-lua — 《洛克王国：世界》Lua 字节码工具
-
-用法：
-  nrc-lua <命令> [参数]
-
-命令：
-  encode     标准 Lua 5.4 字节码转换为游戏字节码
-  version    输出版本
-  help       输出帮助
-
-使用 nrc-lua help <命令> 查看单个命令的用法。
-"#;
-
-const ENCODE_HELP: &str = r#"encode <标准字节码> <游戏字节码> [--raw] [--block-size N] [--seed 0x...] [--version N]
-
-将标准 Lua 5.4 字节码编码为游戏字节码。默认输出 MLE 容器；
---raw 输出裸游戏字节码主体。默认块大小为 256，种子随机生成，容器版本为 1。
-"#;
-
-fn main() {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    std::process::exit(run(&arguments));
+/// 《洛克王国：世界》Lua 字节码工具
+#[derive(Parser)]
+#[command(name = "nrc-lua", disable_help_subcommand = true)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
 }
 
-fn run(arguments: &[String]) -> i32 {
-    let Some(command) = arguments.first().map(String::as_str) else {
-        print!("{GENERAL_HELP}");
-        return 0;
+#[derive(Subcommand)]
+enum Command {
+    /// 标准 Lua 5.4 字节码转换为游戏字节码
+    Encode(EncodeArgs),
+}
+
+#[derive(Args)]
+struct EncodeArgs {
+    /// 标准 Lua 5.4 字节码
+    input: PathBuf,
+
+    /// 游戏字节码
+    output: PathBuf,
+
+    /// 输出裸游戏字节码主体
+    #[arg(long)]
+    raw: bool,
+
+    /// MLE 块大小
+    #[arg(
+        long,
+        default_value_t = DEFAULT_BLOCK_SIZE as u16,
+        value_parser = parse_block_size
+    )]
+    block_size: u16,
+
+    /// MLE 种子（十进制或 0x 前缀十六进制）
+    #[arg(long, value_parser = parse_seed)]
+    seed: Option<u64>,
+
+    /// MLE 容器版本
+    #[arg(long, default_value_t = 1)]
+    version: u8,
+}
+
+fn main() -> ExitCode {
+    let matches = cli_command().get_matches();
+    let cli = match Cli::from_arg_matches(&matches) {
+        Ok(cli) => cli,
+        Err(error) => error.exit(),
     };
 
-    let rest = &arguments[1..];
-
-    if matches!(command, "help" | "-h" | "--help") {
-        if rest.is_empty() {
-            print!("{GENERAL_HELP}");
-            return 0;
-        }
-
-        match command_help(&rest[0]) {
-            Some(help) => {
-                print!("{help}");
-                return 0;
-            }
-            None => {
-                eprintln!("错误：未知命令：{}。", rest[0]);
-                return 2;
-            }
-        }
-    }
-
-    if matches!(command, "version" | "-V" | "--version") {
-        print_version();
-        return 0;
-    }
+    let Some(command) = cli.command else {
+        let _ = cli_command().print_help();
+        println!();
+        return ExitCode::SUCCESS;
+    };
 
     let result = match command {
-        "encode" => encode_command(rest),
-        _ => {
-            eprintln!("错误：未知命令：{command}。");
-            eprintln!();
-            print!("{GENERAL_HELP}");
-            return 2;
-        }
+        Command::Encode(args) => encode(args),
     };
 
     match result {
-        Ok(()) => 0,
-        Err(CommandError::Usage(message)) => {
-            eprintln!("错误：{message}");
-            eprintln!();
-            eprintln!("{ENCODE_HELP}");
-            2
-        }
-        Err(CommandError::Runtime(error)) => {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
             eprintln!("错误：{error}");
             if std::env::var("NRC_LUA_DEBUG").as_deref() == Ok("1") {
                 eprintln!("{error:?}");
             }
-            1
+            ExitCode::FAILURE
         }
     }
 }
 
-fn command_help(command: &str) -> Option<&'static str> {
-    match command {
-        "encode" => Some(ENCODE_HELP),
-        _ => None,
-    }
+fn cli_command() -> clap::Command {
+    let version: &'static str = Box::leak(version_text().into_boxed_str());
+    Cli::command().version(version)
 }
 
-fn print_version() {
-    println!("nrc-lua {}", env!("CARGO_PKG_VERSION"));
+fn version_text() -> String {
     if GAME_VERSION.is_empty() {
-        println!("游戏版本：未填写");
+        format!("{}\n游戏版本：未填写", env!("CARGO_PKG_VERSION"))
     } else {
-        println!("游戏版本：{GAME_VERSION}");
+        format!("{}\n游戏版本：{GAME_VERSION}", env!("CARGO_PKG_VERSION"))
     }
 }
 
-fn encode_command(arguments: &[String]) -> Result<(), CommandError> {
-    let parsed = Arguments::parse(
-        arguments,
-        &["--block-size", "--seed", "--version"],
-        &["--raw"],
-    )
-    .map_err(CommandError::Usage)?;
-
-    let input = parsed
-        .positional(0, "标准字节码")
-        .map_err(CommandError::Usage)?;
-    let output = parsed
-        .positional(1, "游戏字节码")
-        .map_err(CommandError::Usage)?;
-
-    let block_size = match parsed
-        .usize_option("--block-size")
-        .map_err(CommandError::Usage)?
-    {
-        Some(value) if (1..=usize::from(u16::MAX)).contains(&value) => value,
-        Some(_) => {
-            return Err(CommandError::Usage(
-                "选项 --block-size 必须在 1 到 65535 之间。".to_owned(),
-            ));
-        }
-        None => DEFAULT_BLOCK_SIZE,
-    };
-
-    let seed = match parsed.u64_option("--seed").map_err(CommandError::Usage)? {
+fn encode(args: EncodeArgs) -> Result<(), Error> {
+    let seed = match args.seed {
         Some(value) => value,
         None => random_seed()?,
     };
 
-    let version = parsed
-        .u8_option("--version")
-        .map_err(CommandError::Usage)?
-        .unwrap_or(1);
+    let standard = fs::read(&args.input)
+        .map_err(|error| Error::new(format!("无法读取 {}：{error}", args.input.display())))?;
 
-    let standard = read_file(input)?;
-
-    let (game, info) = if parsed.flag("--raw") {
+    let (game, info) = if args.raw {
         let body = nrc_lua::encode_body(&standard)?;
         (body, ContainerInfo::NrcBody)
     } else {
         nrc_lua::encode_mle(
             &standard,
             MleOptions {
-                block_size,
+                block_size: usize::from(args.block_size),
                 seed,
-                version,
+                version: args.version,
             },
         )?
     };
 
-    write_file(output, &game)?;
+    fs::write(&args.output, &game)
+        .map_err(|error| Error::new(format!("无法写入 {}：{error}", args.output.display())))?;
 
     println!("容器：{}", info.describe());
     println!(
-        "已编码：{input}（{} 字节）→ {output}（{} 字节）。",
+        "已编码：{}（{} 字节）→ {}（{} 字节）。",
+        args.input.display(),
         standard.len(),
+        args.output.display(),
         game.len()
     );
     Ok(())
 }
 
-fn random_seed() -> Result<u64, CommandError> {
+fn random_seed() -> Result<u64, Error> {
     let mut bytes = [0u8; 8];
     getrandom::fill(&mut bytes)
         .map_err(|error| Error::new(format!("无法生成随机种子：{error}")))?;
     Ok(u64::from_le_bytes(bytes))
 }
 
-fn read_file(path: &str) -> Result<Vec<u8>, CommandError> {
-    fs::read(path)
-        .map_err(|error| CommandError::Runtime(Error::new(format!("无法读取 {path}：{error}"))))
+fn parse_seed(value: &str) -> Result<u64, String> {
+    let parsed = if let Some(hex) = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+    {
+        u64::from_str_radix(hex, 16)
+    } else {
+        value.parse()
+    };
+
+    parsed.map_err(|_| format!("种子不是无符号整数：{value}。"))
 }
 
-fn write_file(path: &str, data: &[u8]) -> Result<(), CommandError> {
-    fs::write(path, data)
-        .map_err(|error| CommandError::Runtime(Error::new(format!("无法写入 {path}：{error}"))))
-}
+fn parse_block_size(value: &str) -> Result<u16, String> {
+    let parsed: u16 = value
+        .parse()
+        .map_err(|_| format!("块大小不是 0 到 65535 之间的整数：{value}。"))?;
 
-enum CommandError {
-    Usage(String),
-    Runtime(Error),
-}
-
-impl From<Error> for CommandError {
-    fn from(error: Error) -> Self {
-        Self::Runtime(error)
-    }
-}
-
-/// 命令行参数解析结果。选项使用长名称，位置参数按出现顺序保存。
-struct Arguments {
-    positionals: Vec<String>,
-    options: HashMap<String, String>,
-    flags: HashSet<String>,
-}
-
-impl Arguments {
-    fn parse(
-        arguments: &[String],
-        value_options: &[&str],
-        flag_options: &[&str],
-    ) -> Result<Self, String> {
-        let value_set: HashSet<&str> = value_options.iter().copied().collect();
-        let flag_set: HashSet<&str> = flag_options.iter().copied().collect();
-        let mut result = Self {
-            positionals: Vec::new(),
-            options: HashMap::new(),
-            flags: HashSet::new(),
-        };
-
-        let mut index = 0;
-        while index < arguments.len() {
-            let argument = &arguments[index];
-
-            if argument == "--" {
-                result
-                    .positionals
-                    .extend_from_slice(&arguments[index + 1..]);
-                break;
-            }
-
-            if !argument.starts_with("--") {
-                result.positionals.push(argument.clone());
-                index += 1;
-                continue;
-            }
-
-            let (name, value) = match argument.split_once('=') {
-                Some((name, value)) => (name, Some(value.to_owned())),
-                None => (argument.as_str(), None),
-            };
-
-            if flag_set.contains(name) {
-                if value.is_some() {
-                    return Err(format!("选项 {name} 不接受取值。"));
-                }
-                if !result.flags.insert(name.to_owned()) {
-                    return Err(format!("选项重复：{name}。"));
-                }
-            } else if value_set.contains(name) {
-                let value = match value {
-                    Some(value) => value,
-                    None => {
-                        index += 1;
-                        if index >= arguments.len() {
-                            return Err(format!("选项 {name} 缺少取值。"));
-                        }
-                        arguments[index].clone()
-                    }
-                };
-
-                if result.options.insert(name.to_owned(), value).is_some() {
-                    return Err(format!("选项重复：{name}。"));
-                }
-            } else {
-                return Err(format!("未知选项：{name}。"));
-            }
-
-            index += 1;
-        }
-
-        Ok(result)
+    if parsed == 0 {
+        return Err("块大小必须大于零。".to_owned());
     }
 
-    fn positional(&self, index: usize, description: &str) -> Result<&str, String> {
-        self.positionals
-            .get(index)
-            .map(String::as_str)
-            .ok_or_else(|| format!("缺少参数：{description}。"))
-    }
-
-    fn option(&self, name: &str) -> Option<&str> {
-        self.options.get(name).map(String::as_str)
-    }
-
-    fn flag(&self, name: &str) -> bool {
-        self.flags.contains(name)
-    }
-
-    fn usize_option(&self, name: &str) -> Result<Option<usize>, String> {
-        let Some(value) = self.option(name) else {
-            return Ok(None);
-        };
-
-        value
-            .parse()
-            .map(Some)
-            .map_err(|_| format!("选项 {name} 的取值不是整数：{value}。"))
-    }
-
-    /// 读取无符号整数选项。支持十进制与 `0x` 前缀的十六进制。
-    fn u64_option(&self, name: &str) -> Result<Option<u64>, String> {
-        let Some(value) = self.option(name) else {
-            return Ok(None);
-        };
-
-        let parsed = if let Some(hex) = value
-            .strip_prefix("0x")
-            .or_else(|| value.strip_prefix("0X"))
-        {
-            u64::from_str_radix(hex, 16)
-        } else {
-            value.parse()
-        };
-
-        parsed
-            .map(Some)
-            .map_err(|_| format!("选项 {name} 的取值不是无符号整数：{value}。"))
-    }
-
-    fn u8_option(&self, name: &str) -> Result<Option<u8>, String> {
-        let Some(value) = self.option(name) else {
-            return Ok(None);
-        };
-
-        value
-            .parse()
-            .map(Some)
-            .map_err(|_| format!("选项 {name} 的取值不是 0 到 255 之间的整数：{value}。"))
-    }
+    Ok(parsed)
 }
